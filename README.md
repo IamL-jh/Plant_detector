@@ -19,11 +19,12 @@ Plant Disease Detector is an intelligent mobile application designed to help use
 
 ### ✅ 1. Use of APIs
 **Status**: ✓ Implemented
-- **Plant Information API**: Integrates with a public plant information API to fetch detailed disease data and treatment recommendations
+- **Perenual Free Plant API**: Integrates with the Perenual API (https://perenual.com/docs/api) to fetch detailed plant information, disease data, and care recommendations
 - **Data Display**: 
   - List view showing detected diseases with relevant information
-  - Detail view providing comprehensive disease management strategies
+  - Detail view providing comprehensive disease management strategies and plant care tips
   - Real-time API responses integrated seamlessly into the UI
+  - Plant details and treatment recommendations from Perenual database
 
 ### ✅ 2. Database (Local or Remote)
 **Status**: ✓ Implemented
