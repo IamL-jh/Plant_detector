@@ -5,6 +5,20 @@ from ultralytics import YOLO
 import os
 import urllib.request
 
+def download_with_progress(url, filename):
+    """Download with progress reporting"""
+    print(f"Downloading from {url}...")
+    
+    def progress_hook(block_num, block_size, total_size):
+        downloaded = block_num * block_size
+        if total_size > 0:
+            percent = min(downloaded * 100 / total_size, 100)
+            if block_num % 10 == 0:  # Print every 10 blocks to avoid spam
+                print(f"  Downloaded: {downloaded / (1024*1024):.1f} MB / {total_size / (1024*1024):.1f} MB ({percent:.1f}%)")
+    
+    urllib.request.urlretrieve(url, filename, reporthook=progress_hook)
+    return filename
+
 # Create assets folder if needed
 os.makedirs('assets', exist_ok=True)
 
@@ -13,7 +27,7 @@ model_url = "https://huggingface.co/foduucom/plant-leaf-detection-and-classifica
 model_path = "best.pt"
 
 try:
-    urllib.request.urlretrieve(model_url, model_path)
+    download_with_progress(model_url, model_path)
     print(f"✓ Downloaded best.pt successfully ({os.path.getsize(model_path) / (1024*1024):.1f} MB)")
 except Exception as e:
     print(f"Error downloading model: {e}")
@@ -27,7 +41,7 @@ except Exception as e:
     print(f"Error loading model: {e}")
     exit(1)
 
-print("\nConverting to TFLite format (this may take a few minutes)...")
+print("\nConverting to TFLite format (this may take several minutes)...")
 try:
     # Export to TFLite - use integer quantization for smaller size
     export_path = model.export(format='tflite', imgsz=416)

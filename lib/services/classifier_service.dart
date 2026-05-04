@@ -67,31 +67,90 @@ class ClassifierService {
       
       print("✓ Image decoded: ${decodedImage.width}x${decodedImage.height}");
       
-      // Resize to model input size (typically 416x416 for YOLOv8)
+      // Resize to model input size (416x416 for YOLOv8)
       decodedImage = img.copyResize(decodedImage, width: 416, height: 416);
       print("✓ Image resized to 416x416");
       
       // Convert image to input tensor (float32, normalized 0-1)
       List<List<List<List<double>>>> input = _imageToByteListFloat32(decodedImage);
       
-      // Prepare output buffer - assuming 50 classes for plant diseases
-      List<List<double>> output = List.filled(1, List.filled(_labels!.length, 0.0));
+      // Get output tensor info from interpreter
+      var outputTensor = _interpreter.getOutputTensors()[0];
+      List<int> outputShape = outputTensor.shape;
+      print("✓ Output tensor shape: $outputShape");
+      
+      // Create output buffer with correct shape for YOLOv8 detection output
+      List output;
+      if (outputShape.length == 3 && outputShape[1] > 0) {
+        // YOLOv8 detection format: [1, num_detections, attributes]
+        // attributes = [x, y, w, h, objectness, class1, class2, ..., classN]
+        output = List.filled(outputShape[0], 
+          List.filled(outputShape[1], 
+            List.filled(outputShape[2], 0.0)));
+      } else if (outputShape.length == 2) {
+        // Classification format: [1, num_classes]
+        output = List.filled(outputShape[0], 
+          List.filled(outputShape[1], 0.0));
+      } else {
+        // Fallback for other formats
+        output = List.filled(1, List.filled(_labels!.length, 0.0));
+      }
       
       // Run inference
       _interpreter.run(input, output);
       
-      // Process output
+      // Process output based on shape
       List<Map<String, dynamic>> predictions = [];
       
-      for (int i = 0; i < _labels!.length; i++) {
-        predictions.add({
-          'label': _labels![i],
-          'confidence': output[0][i],
-        });
+      if (outputShape.length == 3 && outputShape[2] > _labels!.length + 4) {
+        // YOLOv8 detection output format
+        print("Processing YOLOv8 detection output...");
+        
+        // Extract class scores from detection output
+        // Classes start at index 5 (after x, y, w, h, objectness)
+        for (int detIdx = 0; detIdx < outputShape[1]; detIdx++) {
+          List<double> detectionOutput = (output[0][detIdx] as List).cast<double>();
+          
+          // Get objectness score (index 4)
+          double objectness = detectionOutput.length > 4 ? detectionOutput[4] : 0.0;
+          
+          // Extract and process class scores
+          for (int classIdx = 0; classIdx < _labels!.length; classIdx++) {
+            int scoreIdx = 5 + classIdx;
+            if (scoreIdx < detectionOutput.length) {
+              double classScore = detectionOutput[scoreIdx];
+              // Combine objectness and class score
+              double confidence = (objectness * classScore).clamp(0.0, 1.0);
+              
+              predictions.add({
+                'label': _labels![classIdx],
+                'confidence': confidence,
+                'detection_index': detIdx,
+              });
+            }
+          }
+        }
+      } else {
+        // Classification output format
+        print("Processing classification output...");
+        List<double> classificationOutput = (output[0] as List).cast<double>();
+        
+        for (int i = 0; i < _labels!.length && i < classificationOutput.length; i++) {
+          predictions.add({
+            'label': _labels![i],
+            'confidence': classificationOutput[i],
+          });
+        }
       }
       
       // Sort by confidence descending
       predictions.sort((a, b) => (b['confidence'] as double).compareTo(a['confidence'] as double));
+      
+      // Apply softmax if needed (check if max confidence is > 1)
+      if (predictions.isNotEmpty && (predictions.first['confidence'] as double) > 1.0) {
+        print("Applying softmax normalization...");
+        predictions = _applySoftmax(predictions);
+      }
       
       if (predictions.isEmpty) {
         print("No valid predictions");
@@ -99,7 +158,7 @@ class ClassifierService {
       }
       
       final topPrediction = predictions.first;
-      print("Prediction: ${topPrediction['label']} (confidence: ${((topPrediction['confidence'] as double) * 100).toStringAsFixed(1)}%)");
+      print("✓ Prediction: ${topPrediction['label']} (confidence: ${((topPrediction['confidence'] as double) * 100).toStringAsFixed(1)}%)");
       
       return [
         {
@@ -111,8 +170,36 @@ class ClassifierService {
       
     } catch (e) {
       print("✗ Classification error: $e");
+      print("Stack trace: $e");
       return null;
     }
+  }
+  
+  /// Apply softmax to normalize predictions to probability distribution
+  List<Map<String, dynamic>> _applySoftmax(List<Map<String, dynamic>> predictions) {
+    // Get max value for numerical stability
+    double maxVal = 0;
+    for (var pred in predictions) {
+      double val = pred['confidence'] as double;
+      if (val > maxVal) maxVal = val;
+    }
+    
+    // Calculate exp values
+    double sumExp = 0;
+    List<double> expValues = [];
+    for (var pred in predictions) {
+      double val = pred['confidence'] as double;
+      double expVal = exp(val - maxVal);
+      expValues.add(expVal);
+      sumExp += expVal;
+    }
+    
+    // Normalize to get probabilities
+    for (int i = 0; i < predictions.length; i++) {
+      predictions[i]['confidence'] = expValues[i] / sumExp;
+    }
+    
+    return predictions;
   }
 
   /// Convert image to 4D tensor for model input
